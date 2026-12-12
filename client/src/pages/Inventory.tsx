@@ -1,36 +1,41 @@
 import { useState, type FormEvent } from 'react'
-import type { Product } from '../types/contract'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/dexie'
+import { adjustStockLocal, upsertProductLocal } from '../db/mutations'
 
 export default function Inventory() {
+  const products = useLiveQuery(() => db.products.orderBy('updatedAt').reverse().toArray(), [], [])
   const [name, setName] = useState('')
   const [sku, setSku] = useState('')
   const [unit, setUnit] = useState('kg')
   const [price, setPrice] = useState('')
   const [stockQty, setStockQty] = useState('')
   const [lowStockThreshold, setLowStockThreshold] = useState('5')
-  const [products, setProducts] = useState<Product[]>([])
+  const [error, setError] = useState<string | null>(null)
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || !sku.trim()) return
-
-    const next: Product = {
-      id: crypto.randomUUID(),
-      name: name.trim(),
-      sku: sku.trim(),
-      unit: unit.trim() || 'pcs',
-      price: Number(price) || 0,
-      stockQty: Number(stockQty) || 0,
-      lowStockThreshold: Number(lowStockThreshold) || 5,
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      syncStatus: 'pending',
+    setError(null)
+    if (!name.trim() || !sku.trim()) {
+      setError('Enter product name and SKU.')
+      return
     }
-    setProducts((prev) => [next, ...prev])
-    setName('')
-    setSku('')
-    setPrice('')
-    setStockQty('')
+    try {
+      await upsertProductLocal({
+        name,
+        sku,
+        unit,
+        price: Number(price) || 0,
+        stockQty: Number(stockQty) || 0,
+        lowStockThreshold: Number(lowStockThreshold) || 5,
+      })
+      setName('')
+      setSku('')
+      setPrice('')
+      setStockQty('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save product.')
+    }
   }
 
   return (
@@ -45,69 +50,92 @@ export default function Inventory() {
       <div className="grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-6">
         <form onSubmit={handleSubmit} className="border border-border bg-surface rounded-md p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Product Name</label>
+            <label htmlFor="prod-name" className="block text-xs font-medium text-ink mb-1">
+              Product Name
+            </label>
             <input
+              id="prod-name"
               type="text"
               placeholder="Sona Masoori Rice"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">SKU</label>
+              <label htmlFor="prod-sku" className="block text-xs font-medium text-ink mb-1">
+                SKU
+              </label>
               <input
+                id="prod-sku"
                 type="text"
                 placeholder="RICE-SM-01"
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Unit</label>
+              <label htmlFor="prod-unit" className="block text-xs font-medium text-ink mb-1">
+                Unit
+              </label>
               <input
+                id="prod-unit"
                 type="text"
                 placeholder="kg"
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
               />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Price (₹)</label>
+              <label htmlFor="prod-price" className="block text-xs font-medium text-ink mb-1">
+                Price (₹)
+              </label>
               <input
+                id="prod-price"
                 type="number"
                 min="0"
                 step="0.01"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Stock Qty</label>
+              <label htmlFor="prod-qty" className="block text-xs font-medium text-ink mb-1">
+                Stock Qty
+              </label>
               <input
+                id="prod-qty"
                 type="number"
                 value={stockQty}
                 onChange={(e) => setStockQty(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Min Alert</label>
+              <label htmlFor="prod-min" className="block text-xs font-medium text-ink mb-1">
+                Min Alert
+              </label>
               <input
+                id="prod-min"
                 type="number"
                 min="0"
                 value={lowStockThreshold}
                 onChange={(e) => setLowStockThreshold(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
               />
             </div>
           </div>
+          {error && (
+            <p role="alert" className="text-xs text-accent">
+              {error}
+            </p>
+          )}
           <button
             type="submit"
             className="w-full min-h-11 bg-accent text-white text-sm font-medium rounded-md hover:bg-[#BF3D0B] cursor-pointer"
@@ -128,22 +156,38 @@ export default function Inventory() {
           ) : (
             <ul className="divide-y divide-border">
               {products.map((p) => (
-                <li key={p.id} className="py-3 flex items-center justify-between text-sm">
+                <li key={p.id} className="py-3 flex items-center justify-between gap-3 text-sm">
                   <div>
                     <p className="font-medium text-ink">{p.name}</p>
                     <p className="font-mono text-xs text-muted">
-                      {p.sku} • ₹{p.price.toFixed(2)}/{p.unit}
+                      {p.sku} • ₹{p.price.toFixed(2)}/{p.unit} • v{p.version}
                     </p>
                   </div>
-                  <div className="text-right font-mono">
-                    <p
-                      className={`font-medium tabular-nums ${
-                        p.stockQty <= p.lowStockThreshold ? 'text-accent' : 'text-ink'
-                      }`}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void adjustStockLocal({ productId: p.id, deltaQty: -1, reason: 'Counter adjust' })}
+                      className="min-h-9 min-w-9 border border-border rounded-md font-mono text-xs hover:border-ink cursor-pointer"
                     >
-                      {p.stockQty} {p.unit}
-                    </p>
-                    <p className="text-xs text-muted">{p.syncStatus}</p>
+                      -1
+                    </button>
+                    <div className="text-right font-mono min-w-16">
+                      <p
+                        className={`font-medium tabular-nums ${
+                          p.stockQty <= p.lowStockThreshold ? 'text-accent' : 'text-ink'
+                        }`}
+                      >
+                        {p.stockQty} {p.unit}
+                      </p>
+                      <p className="text-xs text-muted">{p.syncStatus}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void adjustStockLocal({ productId: p.id, deltaQty: 1, reason: 'Restock' })}
+                      className="min-h-9 min-w-9 border border-border rounded-md font-mono text-xs hover:border-ink cursor-pointer"
+                    >
+                      +1
+                    </button>
                   </div>
                 </li>
               ))}

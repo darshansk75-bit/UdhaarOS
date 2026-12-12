@@ -1,30 +1,34 @@
 import { useState, type FormEvent } from 'react'
-import type { Customer } from '../types/contract'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/dexie'
+import { upsertCustomerLocal } from '../db/mutations'
 
 export default function Customers() {
+  const customers = useLiveQuery(() => db.customers.orderBy('updatedAt').reverse().toArray(), [], [])
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [creditLimit, setCreditLimit] = useState('5000')
-  const [customers, setCustomers] = useState<Customer[]>([])
+  const [error, setError] = useState<string | null>(null)
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || !phone.trim()) return
-
-    const next: Customer = {
-      id: crypto.randomUUID(),
-      name: name.trim(),
-      phone: phone.trim(),
-      balance: 0,
-      creditLimit: Number(creditLimit) || 5000,
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      syncStatus: 'pending',
+    setError(null)
+    if (!name.trim() || !phone.trim()) {
+      setError('Enter customer name and phone number.')
+      return
     }
-    setCustomers((prev) => [next, ...prev])
-    setName('')
-    setPhone('')
-    setCreditLimit('5000')
+    try {
+      await upsertCustomerLocal({
+        name,
+        phone,
+        creditLimit: Number(creditLimit) || 5000,
+      })
+      setName('')
+      setPhone('')
+      setCreditLimit('5000')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save customer.')
+    }
   }
 
   return (
@@ -39,35 +43,49 @@ export default function Customers() {
       <div className="grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-6">
         <form onSubmit={handleSubmit} className="border border-border bg-surface rounded-md p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Customer Name</label>
+            <label htmlFor="cust-name" className="block text-xs font-medium text-ink mb-1">
+              Customer Name
+            </label>
             <input
+              id="cust-name"
               type="text"
               placeholder="Ramesh Kumar"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Phone</label>
+            <label htmlFor="cust-phone" className="block text-xs font-medium text-ink mb-1">
+              Phone
+            </label>
             <input
+              id="cust-phone"
               type="tel"
               placeholder="9876543210"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Credit Limit (₹)</label>
+            <label htmlFor="cust-limit" className="block text-xs font-medium text-ink mb-1">
+              Credit Limit (₹)
+            </label>
             <input
+              id="cust-limit"
               type="number"
               min="0"
               value={creditLimit}
               onChange={(e) => setCreditLimit(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
             />
           </div>
+          {error && (
+            <p role="alert" className="text-xs text-accent">
+              {error}
+            </p>
+          )}
           <button
             type="submit"
             className="w-full min-h-11 bg-accent text-white text-sm font-medium rounded-md hover:bg-[#BF3D0B] cursor-pointer"

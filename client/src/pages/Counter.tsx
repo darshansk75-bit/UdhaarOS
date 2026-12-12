@@ -1,55 +1,69 @@
 import { useState, type FormEvent } from 'react'
-import type { LedgerEntry } from '../types/contract'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/dexie'
+import { recordCashPaymentLocal, recordCreditSaleLocal } from '../db/mutations'
 
 export default function Counter() {
+  const customers = useLiveQuery(() => db.customers.orderBy('name').toArray(), [], [])
+  const products = useLiveQuery(() => db.products.orderBy('name').toArray(), [], [])
+  const entries = useLiveQuery(() => db.ledgerEntries.orderBy('createdAt').reverse().limit(20).toArray(), [], [])
+
   const [customerId, setCustomerId] = useState('')
   const [type, setType] = useState<'CREDIT_SALE' | 'CASH_PAYMENT'>('CREDIT_SALE')
-  const [productName, setProductName] = useState('')
+  const [productId, setProductId] = useState('')
   const [qty, setQty] = useState('1')
-  const [unitPrice, setUnitPrice] = useState('')
   const [cashAmount, setCashAmount] = useState('')
   const [note, setNote] = useState('')
-  const [entries, setEntries] = useState<LedgerEntry[]>([])
+  const [error, setError] = useState<string | null>(null)
 
+  const selectedProduct = products.find((p) => p.id === productId)
+  const numericQty = Math.max(1, Number(qty) || 1)
   const computedTotal =
     type === 'CREDIT_SALE'
-      ? Math.round((Number(qty) || 0) * (Number(unitPrice) || 0) * 100) / 100
+      ? Math.round(numericQty * (selectedProduct?.price ?? 0) * 100) / 100
       : Math.round((Number(cashAmount) || 0) * 100) / 100
 
-  const handleSubmit = (e: FormEvent) => {
+  const customerMap = new Map(customers.map((c) => [c.id, c.name]))
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!customerId.trim() || computedTotal <= 0) return
-
-    const id = crypto.randomUUID()
-    const next: LedgerEntry = {
-      id,
-      idempotencyKey: crypto.randomUUID(),
-      customerId: customerId.trim(),
-      type,
-      amount: computedTotal,
-      items:
-        type === 'CREDIT_SALE' && productName.trim()
-          ? [
-              {
-                productId: 'local-item',
-                productName: productName.trim(),
-                qty: Number(qty) || 1,
-                unitPrice: Number(unitPrice) || 0,
-                lineTotal: computedTotal,
-              },
-            ]
-          : [],
-      note: note.trim(),
-      createdAt: new Date().toISOString(),
-      syncStatus: 'pending',
+    setError(null)
+    if (!customerId) {
+      setError('Select a customer first.')
+      return
     }
-
-    setEntries((prev) => [next, ...prev])
-    setProductName('')
-    setQty('1')
-    setUnitPrice('')
-    setCashAmount('')
-    setNote('')
+    try {
+      if (type === 'CREDIT_SALE') {
+        if (!selectedProduct) {
+          setError('Select a product for credit sale.')
+          return
+        }
+        await recordCreditSaleLocal({
+          customerId,
+          items: [
+            {
+              productId: selectedProduct.id,
+              productName: selectedProduct.name,
+              qty: numericQty,
+              unitPrice: selectedProduct.price,
+              lineTotal: computedTotal,
+            },
+          ],
+          note,
+        })
+        setQty('1')
+      } else {
+        await recordCashPaymentLocal({
+          customerId,
+          amount: computedTotal,
+          note,
+        })
+        setCashAmount('')
+      }
+      setNote('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record entry.')
+    }
   }
 
   return (
@@ -66,8 +80,11 @@ export default function Counter() {
           <div className="grid grid-cols-2 p-1 bg-paper border border-border rounded-md">
             <button
               type="button"
-              onClick={() => setType('CREDIT_SALE')}
-              className={`min-h-10 text-xs font-mono uppercase rounded-[4px] cursor-pointer ${
+              onClick={() => {
+                setType('CREDIT_SALE')
+                setError(null)
+              }}
+              className={`min-h-11 text-xs font-mono uppercase rounded-[4px] cursor-pointer ${
                 type === 'CREDIT_SALE' ? 'bg-ink text-paper' : 'text-muted'
               }`}
             >
@@ -75,8 +92,11 @@ export default function Counter() {
             </button>
             <button
               type="button"
-              onClick={() => setType('CASH_PAYMENT')}
-              className={`min-h-10 text-xs font-mono uppercase rounded-[4px] cursor-pointer ${
+              onClick={() => {
+                setType('CASH_PAYMENT')
+                setError(null)
+              }}
+              className={`min-h-11 text-xs font-mono uppercase rounded-[4px] cursor-pointer ${
                 type === 'CASH_PAYMENT' ? 'bg-ink text-paper' : 'text-muted'
               }`}
             >
@@ -85,78 +105,95 @@ export default function Counter() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Customer ID / Name</label>
-            <input
-              type="text"
-              placeholder="e.g. Ramesh K."
+            <label htmlFor="counter-customer" className="block text-xs font-medium text-ink mb-1">
+              Customer
+            </label>
+            <select
+              id="counter-customer"
               value={customerId}
               onChange={(e) => setCustomerId(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
-            />
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
+            >
+              <option value="">Select customer...</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} (₹{c.balance.toFixed(2)})
+                </option>
+              ))}
+            </select>
           </div>
 
           {type === 'CREDIT_SALE' ? (
-            <>
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_100px] gap-3">
               <div>
-                <label className="block text-xs font-medium text-ink mb-1">Product Name</label>
+                <label htmlFor="counter-product" className="block text-xs font-medium text-ink mb-1">
+                  Product
+                </label>
+                <select
+                  id="counter-product"
+                  value={productId}
+                  onChange={(e) => setProductId(e.target.value)}
+                  className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
+                >
+                  <option value="">Select product...</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — ₹{p.price.toFixed(2)}/{p.unit} ({p.stockQty} left)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="counter-qty" className="block text-xs font-medium text-ink mb-1">
+                  Qty
+                </label>
                 <input
-                  type="text"
-                  placeholder="e.g. Sona Masoori"
-                  value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
-                  className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
+                  id="counter-qty"
+                  type="number"
+                  min="1"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-ink mb-1">Qty</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={qty}
-                    onChange={(e) => setQty(e.target.value)}
-                    className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink mb-1">Unit Price (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={unitPrice}
-                    onChange={(e) => setUnitPrice(e.target.value)}
-                    className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
-                  />
-                </div>
-              </div>
-            </>
+            </div>
           ) : (
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Amount Received (₹)</label>
+              <label htmlFor="counter-cash" className="block text-xs font-medium text-ink mb-1">
+                Amount Received (₹)
+              </label>
               <input
+                id="counter-cash"
                 type="number"
                 min="0"
                 step="0.01"
                 placeholder="0.00"
                 value={cashAmount}
                 onChange={(e) => setCashAmount(e.target.value)}
-                className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm font-mono"
+                className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm font-mono"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-ink mb-1">Note</label>
+            <label htmlFor="counter-note" className="block text-xs font-medium text-ink mb-1">
+              Note
+            </label>
             <input
+              id="counter-note"
               type="text"
               placeholder="Optional note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full min-h-10 px-3 bg-paper border border-border rounded-md text-sm"
+              className="w-full min-h-11 px-3 bg-paper border border-border rounded-md text-sm"
             />
           </div>
+
+          {error && (
+            <p role="alert" className="text-xs text-accent">
+              {error}
+            </p>
+          )}
 
           <div className="pt-2 border-t border-border flex items-center justify-between font-mono text-sm">
             <span className="text-muted">TOTAL</span>
@@ -185,7 +222,9 @@ export default function Counter() {
               {entries.map((entry) => (
                 <li key={entry.id} className="py-3 flex items-center justify-between text-sm">
                   <div>
-                    <p className="font-medium text-ink">{entry.customerId}</p>
+                    <p className="font-medium text-ink">
+                      {customerMap.get(entry.customerId) || entry.customerId}
+                    </p>
                     <p className="font-mono text-xs text-muted">
                       {entry.type} • {entry.syncStatus}
                     </p>
