@@ -5,6 +5,7 @@
 - Use numbered steps for sequences and at most 5 short bullets per list.
 - Keep explanations under 3 sentences unless I explicitly ask for a deep dive.
 - Always check `CONTRACT.md` before changing any IndexedDB table, Mongoose model, or API payload.
+- All UI must be responsive for both mobile (`< lg`, touch targets `min-h-11`, PWA-ready) and desktop (`lg:+`) without breaking either layout.
 
 ## Strict Skill Loading (Read Max 1 Skill Per Turn)
 Never open a `SKILL.md` unless the current prompt matches its exact domain:

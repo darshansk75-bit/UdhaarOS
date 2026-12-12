@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { API_BASE, getGoogleAuthStatus, loginMerchant, registerMerchant } from '../lib/api'
 import { saveLocalSession } from '../lib/localSession'
 
 type AuthMode = 'open' | 'register'
@@ -9,6 +10,7 @@ interface FormErrors {
   email?: string
   upiId?: string
   secret?: string
+  form?: string
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -23,6 +25,7 @@ function deriveShopName(email: string): string {
 
 export default function Login() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [mode, setMode] = useState<AuthMode>('open')
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -32,6 +35,34 @@ export default function Login() {
   const [upiId, setUpiId] = useState('')
   const [secret, setSecret] = useState('')
   const [errors, setErrors] = useState<FormErrors>({})
+  const [submitting, setSubmitting] = useState(false)
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    const token = searchParams.get('token')
+    const id = searchParams.get('id')
+    const cbShopName = searchParams.get('shopName')
+    const cbEmail = searchParams.get('email')
+    const cbUpiId = searchParams.get('upiId')
+    const googleError = searchParams.get('googleError')
+
+    if (token && cbShopName && cbEmail) {
+      saveLocalSession({
+        id: id || undefined,
+        token,
+        shopName: cbShopName,
+        email: cbEmail,
+        upiId: cbUpiId || `${cbEmail.split('@')[0]}@upi`,
+        signedInAt: new Date().toISOString(),
+      })
+      navigate('/', { replace: true })
+      return
+    }
+
+    if (googleError) {
+      setGoogleNotice(googleError)
+    }
+  }, [navigate, searchParams])
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
@@ -47,6 +78,7 @@ export default function Login() {
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode)
     setErrors({})
+    setGoogleNotice(null)
   }
 
   const validateForm = (): FormErrors => {
@@ -74,23 +106,81 @@ export default function Login() {
     return nextErrors
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setGoogleNotice(null)
     const nextErrors = validateForm()
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors)
       return
     }
+
     const cleanEmail = email.trim()
-    const derivedName = deriveShopName(cleanEmail)
-    const derivedUpi = `${cleanEmail.split('@')[0]}@upi`
-    saveLocalSession({
-      shopName: mode === 'register' ? shopName.trim() : derivedName,
-      email: cleanEmail,
-      upiId: mode === 'register' ? upiId.trim() : derivedUpi,
-      signedInAt: new Date().toISOString(),
-    })
-    navigate('/', { replace: true })
+    if (!isOnline) {
+      saveLocalSession({
+        shopName: mode === 'register' ? shopName.trim() : deriveShopName(cleanEmail),
+        email: cleanEmail,
+        upiId: mode === 'register' ? upiId.trim() : `${cleanEmail.split('@')[0]}@upi`,
+        signedInAt: new Date().toISOString(),
+      })
+      navigate('/', { replace: true })
+      return
+    }
+
+    setSubmitting(true)
+    setErrors({})
+    try {
+      const result =
+        mode === 'open'
+          ? await loginMerchant({ email: cleanEmail, password: secret })
+          : await registerMerchant({
+              shopName: shopName.trim(),
+              email: cleanEmail,
+              upiId: upiId.trim(),
+              password: secret,
+            })
+
+      saveLocalSession({
+        id: result.merchant.id,
+        token: result.token,
+        shopName: result.merchant.shopName,
+        email: result.merchant.email,
+        upiId: result.merchant.upiId,
+        signedInAt: new Date().toISOString(),
+      })
+      navigate('/', { replace: true })
+    } catch (err) {
+      const message =
+        err instanceof TypeError
+          ? 'Cannot reach the counter server on port 5000.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to sign in right now.'
+      setErrors({ form: message })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleGoogleSignIn = async () => {
+    setGoogleNotice(null)
+    setErrors((prev) => ({ ...prev, form: undefined }))
+    if (!isOnline) {
+      setGoogleNotice('Google Sign-In requires an active internet connection.')
+      return
+    }
+    try {
+      const status = await getGoogleAuthStatus()
+      if (status.configured) {
+        window.location.href = `${API_BASE}/auth/google`
+        return
+      }
+      setGoogleNotice(
+        'Google Sign-In is ready—add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server/.env to enable it.',
+      )
+    } catch {
+      setGoogleNotice('Start the backend server on port 5000 to use Google Sign-In.')
+    }
   }
 
   const handleSampleCounter = () => {
@@ -323,23 +413,76 @@ export default function Login() {
               )}
             </div>
 
+            {errors.form && (
+              <p role="alert" className="text-xs text-accent">
+                {errors.form}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="w-full min-h-11 px-4 bg-accent text-white text-sm font-medium rounded-md transition-colors duration-150 ease-out hover:bg-[#BF3D0B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer"
+              disabled={submitting}
+              className="w-full min-h-11 px-4 bg-accent text-white text-sm font-medium rounded-md transition-colors duration-150 ease-out hover:bg-[#BF3D0B] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer"
             >
-              {mode === 'open' ? 'Open Counter' : 'Create Local Counter'}
+              {submitting
+                ? mode === 'open'
+                  ? 'Opening Counter...'
+                  : 'Creating Counter...'
+                : mode === 'open'
+                  ? 'Open Counter'
+                  : 'Create Local Counter'}
             </button>
           </form>
 
           <div className="my-6 border-t border-border" />
 
-          <button
-            type="button"
-            onClick={handleSampleCounter}
-            className="w-full min-h-11 px-4 bg-surface border border-border text-ink text-sm font-medium rounded-md transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer"
-          >
-            Continue with Sample Counter
-          </button>
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="w-full min-h-11 px-4 bg-surface border border-border text-ink text-sm font-medium rounded-md inline-flex items-center justify-center gap-2.5 transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer"
+            >
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                className="shrink-0"
+              >
+                <path
+                  fill="currentColor"
+                  d="M21.8 10.2h-9.6v3.9h5.5c-.2 1.3-1 2.4-2.1 3.1v2.6h3.4c2-1.8 3.1-4.5 3.1-7.7 0-.7-.1-1.3-.3-1.9Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M12.2 22c2.8 0 5.2-.9 6.9-2.5l-3.4-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.7C4.6 19.7 8.1 22 12.2 22Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M6.4 13.6c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V6.9H2.9C2.3 8.2 2 9.8 2 11.6s.3 3.4.9 4.7l3.5-2.7Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M12.2 5.3c1.5 0 2.9.5 4 1.6l3-3C17.4 2.2 15 1.2 12.2 1.2 8.1 1.2 4.6 3.5 2.9 6.9l3.5 2.7c.8-2.5 3.1-4.3 5.8-4.3Z"
+                />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+
+            {googleNotice && (
+              <p role="status" className="text-xs text-muted">
+                {googleNotice}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSampleCounter}
+              className="w-full min-h-11 px-4 bg-surface border border-border text-ink text-sm font-medium rounded-md transition-colors duration-150 ease-out hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer"
+            >
+              Continue with Sample Counter
+            </button>
+          </div>
         </div>
       </section>
     </main>

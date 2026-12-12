@@ -1,4 +1,6 @@
 export interface LocalMerchantSession {
+  id?: string
+  token?: string
   shopName: string
   email: string
   upiId: string
@@ -25,6 +27,8 @@ export function getLocalSession(): LocalMerchantSession | null {
       typeof parsed.signedInAt === 'string'
     ) {
       return {
+        id: 'id' in parsed && typeof parsed.id === 'string' ? parsed.id : undefined,
+        token: 'token' in parsed && typeof parsed.token === 'string' ? parsed.token : undefined,
         shopName: parsed.shopName,
         email: parsed.email,
         upiId: parsed.upiId,

@@ -410,5 +410,6 @@
 - [ ] **Ledger & Audit Trail Test (35% Rubric):** Confirm sold items deducted stock and triggered low-stock alert; inspect `/audit` for every sale, payment, stock edit, sync push, duplicate rejection, and conflict resolution with timestamps and `before`/`after` values.
 - [ ] **Usability & Privacy Test (20% Rubric):** Test 4-digit PIN lock offline, toggle PII phone masking, test Kannada/Hindi voice pre-fill in Quick Bill, and open an itemized Payment Reminder with `upi://pay` QR + WhatsApp share.
 - [ ] **Clean Build Gate:** `cd client && npm run build` passes with zero errors after `/repo-surgery`.
+- [ ] **Responsive Web & Mobile PWA Gate:** Every page (`Login`, `Counter`, `Customers`, `Inventory`, `SyncOutbox`) works cleanly on both mobile (`375px`+ touch targets `min-h-11`, installable PWA) and desktop (`lg:`+ multi-column layouts).
 ````[cite: 1, 2]
 
