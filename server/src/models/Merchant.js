@@ -5,7 +5,6 @@ const merchantSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   upiId: { type: String, required: true, default: '' },
-  googleId: { type: String, default: undefined },
   createdAt: { type: Date, default: Date.now },
 })
 
