@@ -1,4 +1,4 @@
-import { db } from './dexie'
+import { db, roundMoney } from './dexie'
 import type {
   AuditLog,
   Customer,
@@ -8,16 +8,16 @@ import type {
   SyncMutation,
 } from '../types/contract'
 
-const roundMoney = (value: number) => Math.round(value * 100) / 100
+const RW_TABLES = [db.customers, db.products, db.ledgerEntries, db.syncQueue, db.auditLogs]
 
-export async function upsertCustomerLocal(input: {
+export async function upsertCustomer(input: {
   id?: string
   name: string
   phone: string
   creditLimit: number
 }): Promise<Customer> {
   const now = new Date().toISOString()
-  return db.transaction('rw', db.customers, db.syncQueue, db.auditLogs, async () => {
+  return db.transaction('rw', RW_TABLES, async () => {
     const existing = input.id ? await db.customers.get(input.id) : undefined
     const id = existing?.id ?? input.id ?? crypto.randomUUID()
     const baseVersion = existing?.version ?? 0
@@ -27,7 +27,7 @@ export async function upsertCustomerLocal(input: {
       phone: input.phone.trim(),
       balance: existing?.balance ?? 0,
       creditLimit: roundMoney(input.creditLimit),
-      version: existing ? existing.version + 1 : 1,
+      version: existing?.version ?? 0,
       updatedAt: now,
       syncStatus: 'pending',
     }
@@ -58,7 +58,9 @@ export async function upsertCustomerLocal(input: {
       entityType: 'customer',
       entityId: id,
       summary: existing ? `Updated customer ${customer.name}` : `Added customer ${customer.name}`,
-      before: existing ? { name: existing.name, phone: existing.phone, creditLimit: existing.creditLimit } : null,
+      before: existing
+        ? { name: existing.name, phone: existing.phone, creditLimit: existing.creditLimit }
+        : null,
       after: { name: customer.name, phone: customer.phone, creditLimit: customer.creditLimit },
       timestamp: now,
       synced: false,
@@ -69,7 +71,7 @@ export async function upsertCustomerLocal(input: {
   })
 }
 
-export async function upsertProductLocal(input: {
+export async function upsertProduct(input: {
   id?: string
   name: string
   sku: string
@@ -79,7 +81,7 @@ export async function upsertProductLocal(input: {
   lowStockThreshold: number
 }): Promise<Product> {
   const now = new Date().toISOString()
-  return db.transaction('rw', db.products, db.syncQueue, db.auditLogs, async () => {
+  return db.transaction('rw', RW_TABLES, async () => {
     const existing = input.id ? await db.products.get(input.id) : undefined
     const id = existing?.id ?? input.id ?? crypto.randomUUID()
     const baseVersion = existing?.version ?? 0
@@ -91,7 +93,7 @@ export async function upsertProductLocal(input: {
       price: roundMoney(input.price),
       stockQty: input.stockQty,
       lowStockThreshold: input.lowStockThreshold,
-      version: existing ? existing.version + 1 : 1,
+      version: existing?.version ?? 0,
       updatedAt: now,
       syncStatus: 'pending',
     }
@@ -135,20 +137,20 @@ export async function upsertProductLocal(input: {
   })
 }
 
-export async function adjustStockLocal(input: {
-  productId: string
-  deltaQty: number
-  reason: string
-}): Promise<void> {
+export async function adjustStock(
+  productId: string,
+  deltaQty: number,
+  reason: string,
+): Promise<void> {
   const now = new Date().toISOString()
-  await db.transaction('rw', db.products, db.syncQueue, db.auditLogs, async () => {
-    const product = await db.products.get(input.productId)
+  await db.transaction('rw', RW_TABLES, async () => {
+    const product = await db.products.get(productId)
     if (!product) throw new Error('Product not found.')
+    const nextQty = product.stockQty + deltaQty
+    if (nextQty < 0) throw new Error('Stock quantity cannot be negative.')
 
-    const nextQty = product.stockQty + input.deltaQty
     await db.products.update(product.id, {
       stockQty: nextQty,
-      version: product.version + 1,
       updatedAt: now,
       syncStatus: 'pending',
     })
@@ -161,8 +163,8 @@ export async function adjustStockLocal(input: {
       baseVersion: product.version,
       payload: {
         productId: product.id,
-        deltaQty: input.deltaQty,
-        reason: input.reason.trim() || 'Manual stock adjustment',
+        deltaQty,
+        reason: reason.trim() || 'Manual stock adjustment',
       },
       createdAt: now,
       status: 'pending',
@@ -173,7 +175,7 @@ export async function adjustStockLocal(input: {
       action: 'STOCK_ADJUST',
       entityType: 'product',
       entityId: product.id,
-      summary: `Adjusted ${product.name} stock by ${input.deltaQty > 0 ? `+${input.deltaQty}` : input.deltaQty}`,
+      summary: `Adjusted ${product.name} stock by ${deltaQty > 0 ? `+${deltaQty}` : deltaQty}`,
       before: { stockQty: product.stockQty },
       after: { stockQty: nextQty },
       timestamp: now,
@@ -182,29 +184,64 @@ export async function adjustStockLocal(input: {
   })
 }
 
-export async function recordCreditSaleLocal(input: {
+export async function recordCreditSale(input: {
   customerId: string
-  items: LedgerItem[]
-  note: string
+  items: { productId: string; qty: number }[]
+  note?: string
 }): Promise<LedgerEntry> {
-  const now = new Date().toISOString()
-  const amount = roundMoney(input.items.reduce((sum, item) => sum + item.lineTotal, 0))
-  if (amount <= 0) throw new Error('Credit sale total must be greater than zero.')
+  if (input.items.length === 0) {
+    throw new Error('Add at least one item to record a credit sale.')
+  }
 
-  return db.transaction('rw', db.customers, db.products, db.ledgerEntries, db.syncQueue, db.auditLogs, async () => {
+  const now = new Date().toISOString()
+  return db.transaction('rw', RW_TABLES, async () => {
     const customer = await db.customers.get(input.customerId)
     if (!customer) throw new Error('Select a valid customer.')
 
+    const resolvedItems: LedgerItem[] = []
+    const beforeStock: Record<string, number> = {}
+    const afterStock: Record<string, number> = {}
+
+    for (const item of input.items) {
+      if (item.qty <= 0) throw new Error('Item quantity must be greater than zero.')
+      const product = await db.products.get(item.productId)
+      if (!product) throw new Error('Selected product was not found.')
+      if (product.stockQty < item.qty) {
+        throw new Error(`Insufficient stock for ${product.name}.`)
+      }
+
+      const lineTotal = roundMoney(product.price * item.qty)
+      resolvedItems.push({
+        productId: product.id,
+        productName: product.name,
+        qty: item.qty,
+        unitPrice: product.price,
+        lineTotal,
+      })
+
+      beforeStock[product.sku || product.name] = product.stockQty
+      const nextStock = product.stockQty - item.qty
+      afterStock[product.sku || product.name] = nextStock
+
+      await db.products.update(product.id, {
+        stockQty: nextStock,
+        updatedAt: now,
+        syncStatus: 'pending',
+      })
+    }
+
+    const amount = roundMoney(resolvedItems.reduce((sum, item) => sum + item.lineTotal, 0))
     const id = crypto.randomUUID()
     const idempotencyKey = crypto.randomUUID()
+
     const entry: LedgerEntry = {
       id,
       idempotencyKey,
       customerId: customer.id,
       type: 'CREDIT_SALE',
       amount,
-      items: input.items,
-      note: input.note.trim(),
+      items: resolvedItems,
+      note: (input.note || '').trim(),
       createdAt: now,
       syncStatus: 'pending',
     }
@@ -213,22 +250,9 @@ export async function recordCreditSaleLocal(input: {
     const nextBalance = roundMoney(customer.balance + amount)
     await db.customers.update(customer.id, {
       balance: nextBalance,
-      version: customer.version + 1,
       updatedAt: now,
       syncStatus: 'pending',
     })
-
-    for (const item of input.items) {
-      const product = await db.products.get(item.productId)
-      if (product) {
-        await db.products.update(product.id, {
-          stockQty: product.stockQty - item.qty,
-          version: product.version + 1,
-          updatedAt: now,
-          syncStatus: 'pending',
-        })
-      }
-    }
 
     await db.syncQueue.put({
       idempotencyKey,
@@ -240,7 +264,7 @@ export async function recordCreditSaleLocal(input: {
         id,
         customerId: customer.id,
         amount,
-        items: input.items,
+        items: resolvedItems,
         note: entry.note,
         createdAt: now,
       },
@@ -254,8 +278,8 @@ export async function recordCreditSaleLocal(input: {
       entityType: 'ledger',
       entityId: id,
       summary: `Credit sale ₹${amount.toFixed(2)} to ${customer.name}`,
-      before: { balance: customer.balance },
-      after: { balance: nextBalance },
+      before: { balance: customer.balance, stock: beforeStock },
+      after: { balance: nextBalance, stock: afterStock },
       timestamp: now,
       synced: false,
     })
@@ -264,16 +288,16 @@ export async function recordCreditSaleLocal(input: {
   })
 }
 
-export async function recordCashPaymentLocal(input: {
+export async function recordCashPayment(input: {
   customerId: string
   amount: number
-  note: string
+  note?: string
 }): Promise<LedgerEntry> {
-  const now = new Date().toISOString()
   const amount = roundMoney(input.amount)
   if (amount <= 0) throw new Error('Payment amount must be greater than zero.')
 
-  return db.transaction('rw', db.customers, db.ledgerEntries, db.syncQueue, db.auditLogs, async () => {
+  const now = new Date().toISOString()
+  return db.transaction('rw', RW_TABLES, async () => {
     const customer = await db.customers.get(input.customerId)
     if (!customer) throw new Error('Select a valid customer.')
 
@@ -286,7 +310,7 @@ export async function recordCashPaymentLocal(input: {
       type: 'CASH_PAYMENT',
       amount,
       items: [],
-      note: input.note.trim(),
+      note: (input.note || '').trim(),
       createdAt: now,
       syncStatus: 'pending',
     }
@@ -295,7 +319,6 @@ export async function recordCashPaymentLocal(input: {
     const nextBalance = roundMoney(customer.balance - amount)
     await db.customers.update(customer.id, {
       balance: nextBalance,
-      version: customer.version + 1,
       updatedAt: now,
       syncStatus: 'pending',
     })
@@ -332,3 +355,14 @@ export async function recordCashPaymentLocal(input: {
     return entry
   })
 }
+
+export const upsertCustomerLocal = upsertCustomer
+export const upsertProductLocal = upsertProduct
+export const adjustStockLocal = (input: { productId: string; deltaQty: number; reason: string }) =>
+  adjustStock(input.productId, input.deltaQty, input.reason)
+export const recordCreditSaleLocal = (input: {
+  customerId: string
+  items: LedgerItem[]
+  note: string
+}) => recordCreditSale({ customerId: input.customerId, items: input.items, note: input.note })
+export const recordCashPaymentLocal = recordCashPayment

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/dexie'
-import { runSync } from './syncEngine'
+import { runSync } from './engine'
 
 export function useAutoSync() {
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
+  const [navigatorOnline, setNavigatorOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   )
   const [isSyncing, setIsSyncing] = useState(false)
-  const [lastSyncError, setLastSyncError] = useState<string | null>(null)
+  const [lastError, setLastError] = useState<string | null>(null)
 
+  const simulateOfflineMeta = useLiveQuery(() => db.appMeta.get('simulateOffline'), [], undefined)
   const pendingCount = useLiveQuery(
     () => db.syncQueue.where('status').equals('pending').count(),
     [],
@@ -21,13 +22,15 @@ export function useAutoSync() {
     0,
   )
 
+  const isOnline = navigatorOnline && simulateOfflineMeta?.value !== true
+
   const triggerSync = useCallback(async () => {
     setIsSyncing(true)
-    setLastSyncError(null)
+    setLastError(null)
     try {
       await runSync()
     } catch (err) {
-      setLastSyncError(err instanceof Error ? err.message : 'Sync failed.')
+      setLastError(err instanceof Error ? err.message : 'Sync failed.')
     } finally {
       setIsSyncing(false)
     }
@@ -35,10 +38,10 @@ export function useAutoSync() {
 
   useEffect(() => {
     const handleOnline = () => {
-      setIsOnline(true)
+      setNavigatorOnline(true)
       void triggerSync()
     }
-    const handleOffline = () => setIsOnline(false)
+    const handleOffline = () => setNavigatorOnline(false)
 
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
@@ -51,7 +54,7 @@ export function useAutoSync() {
   return {
     isOnline,
     isSyncing,
-    lastSyncError,
+    lastError,
     pendingCount,
     conflictCount,
     triggerSync,

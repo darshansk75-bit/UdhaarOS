@@ -6,7 +6,7 @@
 - **Stack (₹0 Budget):**
   - `client/`: React + Vite + TypeScript + Tailwind CSS v4 + `vite-plugin-pwa` (Workbox) + Dexie.js (IndexedDB) + `react-router-dom` + `lucide-react` + `qrcode.react`
   - `server/`: Node.js (ESM JS) + Express + Mongoose + Zod + `bcryptjs` + `jsonwebtoken`
-  - Hosting: MongoDB Atlas M0, Vercel (client HTTPS), Render (server)
+  - Hosting: MongoDB Atlas M0, Vercel (client HTTPS + Serverless Functions), Local Laptop Server (`localhost:5000`) for zero-latency judging
 - **Single Source of Truth:** All data models, IndexedDB stores, and REST payloads must strictly follow `CONTRACT.md`.
 - **Visual System (`intentional-ui`):** Matte paper `#F7F6F2` background, `#FFFFFF` cards, `#141413` ink text, `#E5E2DA` `1px` borders, `#D9480F` terracotta accent, `Inter` UI font + `JetBrains Mono` (`tabular-nums`) for all rupee amounts, quantities, and timestamps. Zero gradients, zero drop-shadow bloat.
 
@@ -352,7 +352,7 @@
 
 ### 7.1 Objectives
 - Build the `/settings` page with the **Merchant Profile**, **Privacy Controls**, and the 4-button **Judge Test Harness** so every PS05 rubric scenario (offline resilience, duplicate packet idempotency, balance/stock conflict resolution, sample data) can be demonstrated cleanly in 1 click.
-- Deploy `server/` to Render (Free Web Service) connected to MongoDB Atlas M0 and `client/` to Vercel (Hobby HTTPS) so the PWA installs on a real phone and survives Airplane Mode.
+- Deploy `client/` to Vercel (Hobby HTTPS) and `server/` to Vercel Serverless Functions (for live HTTPS phone demos) or run `server/` locally (`localhost:5000`) connected to MongoDB Atlas M0 for zero-latency judging.
 - Run `/repo-surgery` to purge dead code, finalize `README.md`, and complete a full dry run of the 4-minute judge demo.
 
 ### 7.2 Exact Files to Create / Edit
@@ -386,30 +386,36 @@
      "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
    }
    ```
-4. **Render (`server/`):**
-   - Root Directory: `server`
-   - Build Command: `npm install`
-   - Start Command: `npm start`
-   - Environment Variables: `MONGODB_URI`, `JWT_SECRET`, `CLIENT_ORIGIN=https://<your-app>.vercel.app`, `PORT=5000`.
+4. **Backend (`server/` — Vercel Serverless Functions or Local `localhost:5000`):**
+   - Primary judging setup: run `npm start` in `server/` on `localhost:5000` connected to MongoDB Atlas M0 for zero-latency responses.
+   - HTTPS phone demo setup: deploy `server/` as Vercel Serverless Functions with `MONGODB_URI`, `JWT_SECRET`, and `CLIENT_ORIGIN=https://<your-app>.vercel.app`.
 5. **Vercel (`client/`):**
    - Root Directory: `client`
    - Framework Preset: `Vite`
    - Build Command: `npm run build`
    - Output Directory: `dist`
-   - Environment Variable: `VITE_API_URL=https://<your-render-service>.onrender.com/api`.
-6. **Venue Wi-Fi Fallback:** Keep local `server` (`npm run dev`) ready on laptop in case venue Wi-Fi blocks Render or drops during judging; switch `VITE_API_URL` only if needed.
+   - Environment Variable: `VITE_API_URL=http://localhost:5000/api` (or `https://<your-api>.vercel.app/api` for phone demos).
+6. **Venue Wi-Fi Fallback:** Keep local `server` (`npm start`) ready on laptop in case venue Wi-Fi drops during judging.
 
 **Part C — Final Audit & Documentation (`repo-surgery` -> `clean-copy`):**
 7. Run `/repo-surgery` across `client/` and `server/` to delete any unused components, leftover template CSS (`App.css`, `vite.svg`), dead routes, or commented-out debug code.
 8. `README.md` — Concise setup steps, architecture diagram (Dexie Outbox -> Express Idempotent Sync -> MongoDB Atlas), rubric coverage checklist, and 4-minute demo instructions.
 
 ### 7.3 Final Pre-Judging Verification Gate
-- [ ] **Cold-Start Check:** Hit `https://<your-render-service>.onrender.com/api/health` 2 minutes before judging so Render is warm and responds in `< 200ms`.
+- [ ] **Health & Latency Check:** Hit `http://localhost:5000/api/health` (or `https://<your-api>.vercel.app/api/health`) before judging to confirm `200 OK` and MongoDB Atlas connectivity.
 - [ ] **Real Airplane Mode Test (20% Rubric):** Open Vercel URL on phone (or Chrome), install PWA, turn on **Airplane Mode**, record 1 credit sale + 1 cash payment, hard-close and reopen the app — verify zero data loss and exact balances/stock.
 - [ ] **Idempotency & Conflict Test (25% Rubric):** Turn off Airplane Mode -> verify auto-sync flushes outbox -> click **Replay Last Sync Packet** -> verify `duplicate_ignored` and unchanged balance -> click **Inject Live Server Conflict** -> resolve in `ConflictDrawer`.
 - [ ] **Ledger & Audit Trail Test (35% Rubric):** Confirm sold items deducted stock and triggered low-stock alert; inspect `/audit` for every sale, payment, stock edit, sync push, duplicate rejection, and conflict resolution with timestamps and `before`/`after` values.
 - [ ] **Usability & Privacy Test (20% Rubric):** Test 4-digit PIN lock offline, toggle PII phone masking, test Kannada/Hindi voice pre-fill in Quick Bill, and open an itemized Payment Reminder with `upi://pay` QR + WhatsApp share.
 - [ ] **Clean Build Gate:** `cd client && npm run build` passes with zero errors after `/repo-surgery`.
 - [ ] **Responsive Web & Mobile PWA Gate:** Every page (`Login`, `Counter`, `Customers`, `Inventory`, `SyncOutbox`) works cleanly on both mobile (`375px`+ touch targets `min-h-11`, installable PWA) and desktop (`lg:`+ multi-column layouts).
+
+---
+
+## Post-Hackathon Roadmap (v2 — React Native Mobile App)
+
+- Keep the Express + MongoDB REST API (`CONTRACT.md`) unchanged as the shared backend.
+- Port the web PWA to **React Native (Expo + TypeScript + NativeWind)** after the 24-hour sprint.
+- Reuse `contract.ts`, `upiBuilder.ts`, and `voiceParser.ts` directly; swap Dexie IndexedDB for `expo-sqlite` while preserving the `syncQueue` outbox schema; upgrade to native Android UPI intents and `expo-local-authentication` biometric/PIN lock.
 ````[cite: 1, 2]
 

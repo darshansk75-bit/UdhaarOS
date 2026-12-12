@@ -45,7 +45,7 @@ See `CONTRACT.md` for exact IndexedDB schemas, Mongoose models, and REST payload
 | **Frontend & PWA** | React, Vite, TypeScript, Tailwind CSS v4, `vite-plugin-pwa`, `lucide-react`, `qrcode.react` |
 | **Local Database** | Dexie.js (`dexie`, `dexie-react-hooks`) over IndexedDB |
 | **Backend API** | Node.js (ESM), Express, Mongoose, Zod, `bcryptjs`, `jsonwebtoken` |
-| **Cloud Database & Hosting** | MongoDB Atlas Free (M0), Vercel (Frontend HTTPS), Render (Backend) |
+| **Cloud Database & Hosting** | MongoDB Atlas Free (M0), Vercel (Frontend HTTPS + Serverless Functions), Local Laptop Server (`localhost:5000`) |
 | **Voice & Reminders** | Browser Web Speech API (`kn-IN` / `hi-IN` / `en-IN`), `upi://pay` URI, `wa.me` share links |
 
 ---
@@ -112,3 +112,11 @@ npm run preview
 2. **Offline Billing & Restart:** Enable Airplane Mode, log a credit sale (using Kannada/Hindi Voice Entry or Quick Bill), verify automatic stock deduction and low-stock alert, then close and reopen the tab offline.
 3. **Sync, Idempotency & Conflict:** Reconnect to trigger auto-sync. Open **Settings -> Judge Demo Harness**, click **Replay Last Sync Packet** to verify `duplicate_ignored` (zero balance change), then click **Inject Live Server Conflict** and resolve it in the **Conflict Resolution Drawer**.
 4. **Audit Trail & UPI Reminder:** Open **Audit** to inspect `before`/`after` snapshots for every event, then open any customer khata and click **Send Reminder** to generate an itemized `upi://pay` QR and WhatsApp draft.
+
+---
+
+## Post-Hackathon Roadmap (v2 Mobile Client)
+
+* **Shared Backend:** Keep the Express + MongoDB REST API (`CONTRACT.md`) unchanged.
+* **React Native (Expo):** Port the PWA to Expo + TypeScript + NativeWind, reusing `contract.ts`, `upiBuilder.ts`, and `voiceParser.ts`.
+* **Native Persistence & Security:** Swap Dexie IndexedDB for `expo-sqlite` with the same `syncQueue` schema, and add native Android UPI intents plus `expo-local-authentication` biometric/PIN lock.

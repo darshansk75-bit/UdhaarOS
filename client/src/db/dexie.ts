@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie'
+import Dexie, { type EntityTable } from 'dexie'
 import type {
   AppMeta,
   AuditLog,
@@ -17,13 +17,13 @@ export const DEXIE_SCHEMA = {
   appMeta: 'key',
 } as const
 
-class UdhaarDatabase extends Dexie {
-  customers!: Table<Customer, string>
-  products!: Table<Product, string>
-  ledgerEntries!: Table<LedgerEntry, string>
-  syncQueue!: Table<SyncMutation, string>
-  auditLogs!: Table<AuditLog, string>
-  appMeta!: Table<AppMeta, AppMeta['key']>
+class UdhaarDB extends Dexie {
+  customers!: EntityTable<Customer, 'id'>
+  products!: EntityTable<Product, 'id'>
+  ledgerEntries!: EntityTable<LedgerEntry, 'id'>
+  syncQueue!: EntityTable<SyncMutation, 'idempotencyKey'>
+  auditLogs!: EntityTable<AuditLog, 'id'>
+  appMeta!: EntityTable<AppMeta, 'key'>
 
   constructor() {
     super('udhaar_os_db')
@@ -31,4 +31,8 @@ class UdhaarDatabase extends Dexie {
   }
 }
 
-export const db = new UdhaarDatabase()
+export const db = new UdhaarDB()
+
+export function roundMoney(n: number): number {
+  return Math.round(n * 100) / 100
+}
