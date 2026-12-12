@@ -10,20 +10,20 @@ const router = express.Router()
 const registerSchema = z.object({
   shopName: z.string().trim().min(1, 'Enter your shop name.'),
   email: z.string().trim().email('Enter a valid shop email address.'),
-  password: z.string().min(4, 'Choose a password with at least 4 characters.'),
-  upiId: z
-    .string()
-    .trim()
-    .refine((val) => val.includes('@'), 'Enter a valid merchant UPI ID such as shop@upi.'),
+  password: z.string().min(6, 'Choose a password with at least 6 characters.'),
+  upiId: z.string().trim().optional().default(''),
 })
 
 const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid shop email address.'),
-  password: z.string().min(4, 'Enter your 4-digit counter PIN or password.'),
+  password: z.string().min(1, 'Enter your password.'),
 })
 
 function signToken(merchantId) {
-  const secret = process.env.JWT_SECRET || 'dev-secret-change-me'
+  const secret = process.env.JWT_SECRET
+  if (!secret) {
+    throw new Error('JWT_SECRET is missing.')
+  }
   return jwt.sign({ merchantId }, secret, { expiresIn: '7d' })
 }
 
@@ -59,7 +59,7 @@ router.post('/register', async (req, res) => {
     const existing = await Merchant.findOne({ email })
     if (existing) {
       return res.status(409).json({
-        error: 'A shop with this email is already registered.',
+        error: 'An account with this email already exists.',
         code: 'VALIDATION_ERROR',
       })
     }
@@ -99,7 +99,7 @@ router.post('/login', async (req, res) => {
     const merchant = await Merchant.findOne({ email })
     if (!merchant) {
       return res.status(401).json({
-        error: 'No shop found with this email or PIN.',
+        error: 'Invalid email or password.',
         code: 'UNAUTHORIZED',
       })
     }
@@ -107,7 +107,7 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(parsed.data.password, merchant.passwordHash)
     if (!valid) {
       return res.status(401).json({
-        error: 'Invalid email or counter PIN.',
+        error: 'Invalid email or password.',
         code: 'UNAUTHORIZED',
       })
     }

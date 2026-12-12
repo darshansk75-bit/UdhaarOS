@@ -1,6 +1,6 @@
 import express from 'express'
 import { z } from 'zod'
-import { merchantContext } from '../middleware/merchantContext.js'
+import { auth } from '../middleware/auth.js'
 import { AuditLog } from '../models/AuditLog.js'
 import { Customer } from '../models/Customer.js'
 import { LedgerEntry } from '../models/LedgerEntry.js'
@@ -8,7 +8,7 @@ import { ProcessedMutation } from '../models/ProcessedMutation.js'
 import { Product } from '../models/Product.js'
 
 const router = express.Router()
-router.use(merchantContext)
+router.use(auth)
 
 const roundMoney = (value) => Math.round(Number(value) * 100) / 100
 
